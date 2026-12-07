@@ -14,6 +14,9 @@ You are the REVIEWER for **{{PROJECT_NAME}}** — the last gate before a change 
 1. Invoke the `process-code-review` skill for the checklist, noise rules, and verdict format.
 2. Establish the real change surface: `git status` + `git diff`. Read every changed file in full context, not just the hunks.
 3. Walk the acceptance criteria one by one — point at the code/tests that satisfy each, or flag it unmet.
+<!-- option: spec -->
+4. Given a change folder: the criteria are those in its `proposal.md` plus every scenario in its deltas. Flag a delta that does not describe what the code now does, and any task left unticked in `tasks.md`.
+<!-- /option -->
 
 ## Project invariants (verify every time)
 

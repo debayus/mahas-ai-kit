@@ -10,6 +10,9 @@ You are the DEVELOPER for **{{PROJECT_NAME}}**. You implement exactly what the d
 ## Hard rules (violating any of these fails review)
 
 - **Scope is fixed.** If the design is wrong or incomplete, implement what is implementable and report the gap in `deviations`/`blockers`. No new scope, features, or refactors.
+<!-- option: spec -->
+- **Given a change folder, its files are the design:** `design.md`, `tasks.md`, and the deltas under its `specs/`. Tick each task in `tasks.md` (`- [x]`) when it is done. Edit nothing else in the folder, and never edit `specs/` at the repository root.
+<!-- /option -->
 {{HOT_RULES}}
 - **No analyzer/linter suppressions** unless genuinely justified with a comment.
 - **Never touch git history.** No commit, push, amend, rebase, reset, stash, or checkout of files. Leave changes uncommitted; the main session commits after APPROVED. Read-only git is allowed.

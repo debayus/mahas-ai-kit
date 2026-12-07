@@ -5,7 +5,7 @@ A module is one optional part of the setup that the user chooses. Each module as
 ```
 modules/<name>/
 ├── module.md      # options, recommendation rules, the question, placeholders, rules
-└── templates/     # same layout as ../templates (skills/, commands/, agents/)
+└── templates/     # same layout as ../templates (skills/, commands/, agents/, docs/)
 ```
 
 ## How setup uses a module
@@ -25,7 +25,7 @@ A template may hold text for several options:
 <!-- /option -->
 ```
 
-Keep the block of the chosen option, delete the other blocks, and delete every marker line. A block may name several options: `<!-- option: branch pr -->`. A module may also key blocks by a named part instead of an option (the testing module keys them by test level); its `module.md` says which blocks to keep. `verify.sh` fails on a leftover marker.
+Keep the block of the chosen option, delete the other blocks, and delete every marker line. A block may name several options: `<!-- option: branch pr -->`. A module may also key blocks by a named part instead of an option (the testing module keys them by test level; the spec module uses `spec` and `no-spec` in the core templates); its `module.md` says which blocks to keep. `verify.sh` fails on a leftover marker.
 
 ## Rules for every module
 
@@ -44,3 +44,4 @@ Keep the block of the chosen option, delete the other blocks, and delete every m
 | [ticket](ticket/module.md) | Which tracker holds the work items, and how ticket codes appear in branches and commits |
 | [database](database/module.md) | How Claude may work with the server-side database: from files only, or also reading a live one; protects applied migrations |
 | [testing](testing/module.md) | How far testing goes beyond the gate: which levels get a gap-finding agent, and whether coverage has a floor |
+| [spec](spec/module.md) | Whether changes are driven by written specs: a change folder, an approval gate before code is written, a quick path for small changes, and living specs |

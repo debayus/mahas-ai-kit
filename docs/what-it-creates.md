@@ -13,12 +13,15 @@
 | `.claude/hooks/` | Auto-format after edits; block edits to protected files |
 | `.claude/settings.json` | The hook entries, merged into the file if it exists |
 | `.claude/README.md` | A short map of the setup, the choices made, and what is not verified yet |
+| `specs/`, `changes/` | Only with spec-driven changes: what the system does today, and one folder per change (proposal, design, tasks, spec delta); finished changes move to `changes/archive/` |
 
 ## Commands after setup
 
 ```
 /plan <request>      # plan and design, no code changes
 /pipeline <request>  # plan → design → code → test → review, until approved
+                     # with spec-driven changes: stops for your approval before code is written (--yes skips it);
+                     # a small change takes a quick path (--quick / --full force the path)
 /test [--check]      # run the gate and fix failures; --check only reports
 /review-changes      # read-only review of the pending changes
 /pr                  # push the branch and open a pull request (pull-request flow only)

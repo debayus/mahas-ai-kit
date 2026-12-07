@@ -267,6 +267,12 @@ if [ -d .claude ]; then
 else echo "- no .claude/ folder (fresh setup)"; fi
 wf=""; for d in .specify .bmad-core _bmad openspec; do [ -d "$d" ] && wf="$wf $d/"; done
 [ -n "$wf" ] && echo "- workflow framework folders:$wf (see the pipeline module)"
+# Evidence for the spec module: the root folders it would write into.
+sp=""
+kitmade() { [ -f "$1/README.md" ] && grep -q 'process-spec' "$1/README.md" 2>/dev/null && printf ', made by this kit'; }
+[ -d specs ] && sp="$sp specs/ ($(find specs -name spec.md ! -name '._*' 2>/dev/null | wc -l | tr -d ' ') spec.md files$(kitmade specs))"
+[ -d changes ] && sp="$sp changes/ ($(find changes -mindepth 1 -maxdepth 1 -type d ! -name archive 2>/dev/null | wc -l | tr -d ' ') active, $(find changes/archive -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ') archived$(kitmade changes))"
+[ -n "$sp" ] && echo "- spec folders:$sp (see the spec module)"
 
 sec "Git"
 if git rev-parse --git-dir >/dev/null 2>&1; then

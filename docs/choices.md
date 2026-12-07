@@ -9,9 +9,10 @@ Setup recommends an answer for each choice from what it finds in the repo. Accep
 | Tickets | Trello, Jira, GitHub Issues, none | Servers in `.mcp.json`, ticket codes in commit subjects |
 | Database | none, files only, read a live database | Migration and rules files, servers in `.mcp.json`, database CLIs |
 | Testing | gate only, fill gaps in existing levels, extended levels | Test files per level, test tools, coverage signals |
+| Spec-driven changes | none, or a change folder with an approval gate | The tier (recommended in full, offered in standard, never in lite) |
 | Operations | Play Store deploy, App Store deploy, crash triage | Release signing, bundle id, crash SDK |
 
-Jira, GitHub Issues, extended test levels, SQL databases other than Supabase and Firebase, and pull requests on hosts other than GitHub are experimental: written, not yet run on a real project. The kit never installs an MCP server and never writes a token.
+Spec-driven changes, Jira, GitHub Issues, extended test levels, SQL databases other than Supabase and Firebase, and pull requests on hosts other than GitHub are experimental: written, not yet run on a real project. The kit never installs an MCP server and never writes a token.
 
 ## Already using Superpowers, Spec Kit, or BMAD?
 

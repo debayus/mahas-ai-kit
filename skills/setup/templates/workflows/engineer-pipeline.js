@@ -1,7 +1,7 @@
 export const meta = {
   name: 'engineer-pipeline',
   description: 'Planner → Architect → Developer → Tester → Reviewer with fix loops until APPROVED',
-  whenToUse: 'Full engineer pipeline for a {{PROJECT_NAME}} feature/bugfix. Pass the requirement as args (string), or {task, e2e, gate, skipReview, maxTestLoops, maxReviewLoops, cwd}. Invoked by /pipeline.',
+  whenToUse: 'Full engineer pipeline for a {{PROJECT_NAME}} feature/bugfix. Pass the requirement as args (string), or {task, e2e, gate, skipReview, maxTestLoops, maxReviewLoops, cwd, stage, changeDir, quick}. Invoked by /pipeline.',
   phases: [
     { title: 'Plan', detail: 'Planner: requirement → tasks, risks, acceptance criteria', model: '{{MODEL_PLANNER}}' },
     { title: 'Design', detail: 'Architect: plan → technical design', model: '{{MODEL_DESIGN}}' },
@@ -32,6 +32,15 @@ const WORKDIR_NOTE = CWD
     ].join('\n')
   : null
 const withWorkdir = (parts) => (WORKDIR_NOTE ? [WORKDIR_NOTE, ...parts] : parts)
+// stage: 'all' (default) | 'plan' (stop after the design, for the approval gate) | 'build' (start at the Developer)
+const STAGE = input.stage || 'all'
+// changeDir: the change folder of a spec-driven change. Planner and Architect write it; the later stages read it.
+const CHANGE = input.changeDir ? String(input.changeDir).replace(/\/+$/, '') : null
+// quick: a small change — Developer → Reviewer only, with no plan, design, or test stage
+const QUICK = !!input.quick
+if (!['all', 'plan', 'build'].includes(STAGE)) throw new Error(`Unknown stage "${STAGE}". Use "all", "plan", or "build".`)
+if (STAGE === 'build' && !CHANGE) throw new Error('stage "build" needs changeDir: the plan and design are read from the change folder')
+if (QUICK && (CHANGE || STAGE !== 'all')) throw new Error('quick takes no stage and no changeDir: the quick path has no change folder')
 const NO_GIT = 'Never git commit/push/amend — leave all changes uncommitted in the working tree.'
 
 // ---------- schemas ----------
@@ -113,6 +122,18 @@ const REVIEW_SCHEMA = {
 
 // ---------- prompt builders ----------
 const j = (v) => JSON.stringify(v, null, 1)
+let plan = null
+let design = null
+// With a change folder the files are authoritative (the user may have edited them at the gate),
+// so the later stages are pointed at the files instead of being handed the JSON.
+const criteria = (label) =>
+  CHANGE
+    ? `${label}: read them from the files — the "Acceptance criteria" section of ${CHANGE}/proposal.md and every scenario in the deltas under ${CHANGE}/specs/.`
+    : `${label}:\n${j(plan.acceptanceCriteria)}`
+const designRef = (label) =>
+  CHANGE
+    ? `${label}: read ${CHANGE}/design.md, ${CHANGE}/tasks.md, and the deltas under ${CHANGE}/specs/. These files are authoritative; the user may have edited them.`
+    : `${label}:\n${j(design)}`
 const testerScope =
   GATE === 'analyze'
     ? 'Scope: `{{ANALYZE_CMD}}` + `{{FORMAT_CHECK_CMD}}` ONLY. Do NOT run the test suite. Green means no new errors and the format check passes. Format failures: format the reported files only.'
@@ -120,25 +141,80 @@ const testerScope =
       ? 'Scope: `{{ANALYZE_CMD}}` + `{{FORMAT_CHECK_CMD}}` + `{{TEST_CMD}}` + end-to-end (`{{E2E_CMD}}`).'
       : 'Scope: `{{ANALYZE_CMD}}` + `{{FORMAT_CHECK_CMD}}` + `{{TEST_CMD}}`. Skip end-to-end.'
 
-function testerPrompt(round, context, plan) {
+function testerPrompt(round, context) {
   return withWorkdir([
     `Engineer-pipeline TESTER stage, round ${round}. Follow your agent instructions.`,
     `Original requirement:\n${task}`,
-    `Acceptance criteria to cover with tests:\n${j(plan.acceptanceCriteria)}`,
+    criteria('Acceptance criteria to cover with tests'),
     `Context:\n${context}`,
     testerScope,
     `Fix compile/build/lint/test-infra failures yourself and re-run until green. If a failure is a product-logic defect versus the design, return status "red" with a precise diagnosis instead of fixing it. Never add features. ${NO_GIT}`,
   ]).join('\n\n')
 }
 
+// ---------- Quick path: Developer → Reviewer (small changes only) ----------
+if (QUICK) {
+  const SMALL = 'Small means: behaviour stays as it is, and at most 2 files change.'
+  const notSmall = (list) => (list || []).find((x) => /^NOT_SMALL/.test(typeof x === 'string' ? x : x.description || ''))
+  phase('Implement')
+  let dev = await agent(
+    withWorkdir([
+      'Engineer-pipeline DEVELOPER stage, QUICK PATH: a small change with no plan and no design. Follow your agent instructions.',
+      `Request from the user:\n${task}`,
+      `${SMALL} If the request turns out not to be small, do not implement it: return one entry in blockers that starts with "NOT_SMALL:" and says why. ${NO_GIT}`,
+    ]).join('\n\n'),
+    { agentType: 'developer', label: 'developer-quick', phase: 'Implement', schema: DEV_SCHEMA }
+  )
+  if (!dev) throw new Error('Developer returned no result (skipped or failed)')
+  if (notSmall(dev.blockers)) {
+    log('Quick path stopped: the Developer reports the change is not small')
+    return { verdict: 'QUICK_NOT_SMALL', task, quick: true, plan: null, design: null, dev, test: null, review: null }
+  }
+  let review = null
+  for (let r = 1; r <= MAX_REVIEW_LOOPS; r++) {
+    review = await agent(
+      withWorkdir([
+        `Engineer-pipeline REVIEWER stage, QUICK PATH, round ${r}. Follow your agent instructions (load the process-code-review skill, including its noise rules).`,
+        `Request from the user:\n${task}`,
+        `Developer report:\n${j(dev)}`,
+        'Review the files the Developer report lists. Other uncommitted changes in the working tree predate this run: leave them out of the review.',
+        `There is no plan, no design, and no tester report: the request is the only criterion, and the main session runs the gate before committing. ${SMALL} If the diff is not small, return CHANGES_REQUIRED with a blocker whose description starts with "NOT_SMALL:".`,
+        'Inspect the working tree with git status/diff and read the changed files. Return APPROVED only if the request is met and no blocker/major issue remains.',
+      ]).join('\n\n'),
+      { agentType: 'reviewer', label: `reviewer-quick-r${r}`, phase: 'Review', schema: REVIEW_SCHEMA }
+    )
+    if (!review) throw new Error('Reviewer returned no result (skipped or failed)')
+    if (notSmall(review.issues)) {
+      log('Quick path stopped: the Reviewer reports the change is not small')
+      return { verdict: 'QUICK_NOT_SMALL', task, quick: true, plan: null, design: null, dev, test: null, review }
+    }
+    if (review.verdict === 'APPROVED' || r === MAX_REVIEW_LOOPS) break
+    log(`Quick review round ${r}: CHANGES_REQUIRED — ${(review.issues || []).length} issues`)
+    const fix = await agent(
+      withWorkdir([
+        `Engineer-pipeline DEVELOPER stage, QUICK PATH — resolve the Reviewer's issues. Fix exactly what is listed; no scope changes. ${NO_GIT}`,
+        `Request from the user:\n${task}`,
+        `Reviewer issues:\n${j(review.issues || [])}`,
+      ]).join('\n\n'),
+      { agentType: 'developer', label: `dev-quick-fix-r${r}`, phase: 'Implement', schema: DEV_SCHEMA }
+    )
+    if (fix) dev = fix
+  }
+  const ok = review.verdict === 'APPROVED'
+  log(ok ? 'APPROVED (quick path)' : `Not approved after ${MAX_REVIEW_LOOPS} review rounds (quick path)`)
+  return { verdict: ok ? 'APPROVED' : 'NOT_APPROVED', task, quick: true, plan: null, design: null, dev, test: null, review }
+}
+
+if (STAGE !== 'build') {
 // ---------- Phase 1: Plan ----------
 phase('Plan')
-const plan = await agent(
+plan = await agent(
   withWorkdir([
     'Engineer-pipeline PLANNER stage. Follow your agent instructions (load the process-planning skill).',
     `Requirement from the user:\n${task}`,
     'Produce the full plan: restated requirement, ordered tasks with dependencies, risks, edge cases, testable acceptance criteria, assumptions/open questions. Never include a commit/push/tag task.',
-  ]).join('\n\n'),
+    CHANGE ? `Change folder: ${CHANGE}/. Write the plan there as your agent instructions say (proposal.md, tasks.md, and one delta per capability under specs/), then return the same plan as your output.` : '',
+  ].filter(Boolean)).join('\n\n'),
   { agentType: 'planner', label: 'planner', phase: 'Plan', schema: PLAN_SCHEMA }
 )
 if (!plan) throw new Error('Planner returned no result (skipped or failed)')
@@ -146,17 +222,23 @@ log(`Plan: ${plan.tasks.length} tasks, ${(plan.acceptanceCriteria || []).length}
 
 // ---------- Phase 2: Design ----------
 phase('Design')
-const design = await agent(
+design = await agent(
   withWorkdir([
     'Engineer-pipeline ARCHITECT stage. Follow your agent instructions (load the process-tech-design skill).',
     `Original requirement:\n${task}`,
     `Planner output:\n${j(plan)}`,
     'Critique the plan (record corrections in planGaps), then produce the technical design: approach, file-by-file changes in implementation order, data migration spec or "none", integration impact, implementation notes, risks. Prefer reusing existing components.',
-  ]).join('\n\n'),
+    CHANGE ? `Change folder: ${CHANGE}/. The Planner's files there are the plan. Write the design to ${CHANGE}/design.md, then return the same design as your output.` : '',
+  ].filter(Boolean)).join('\n\n'),
   { agentType: 'architect', label: 'architect', phase: 'Design', schema: DESIGN_SCHEMA }
 )
 if (!design) throw new Error('Architect returned no result (skipped or failed)')
 log(`Design: ${design.files.length} files to change, migration: ${design.dataMigration || 'none'}`)
+if (STAGE === 'plan') {
+  log('Stopped after the design (stage "plan"): waiting for approval')
+  return { verdict: 'PLANNED', task, changeDir: CHANGE, plan, design, dev: null, test: null, review: null }
+}
+}
 
 // ---------- Phase 3: Implement ----------
 phase('Implement')
@@ -164,8 +246,8 @@ let dev = await agent(
   withWorkdir([
     'Engineer-pipeline DEVELOPER stage. Follow your agent instructions (load the stack skills they name).',
     `Original requirement:\n${task}`,
-    `Acceptance criteria:\n${j(plan.acceptanceCriteria)}`,
-    `Technical design to implement verbatim:\n${j(design)}`,
+    criteria('Acceptance criteria'),
+    designRef('Technical design to implement verbatim'),
     `Implement exactly this design — no scope changes. Report deviations/blockers honestly. ${NO_GIT}`,
   ]).join('\n\n'),
   { agentType: 'developer', label: 'developer', phase: 'Implement', schema: DEV_SCHEMA }
@@ -179,7 +261,7 @@ let testRound = 0
 async function testUntilGreen(context) {
   for (let i = 1; i <= MAX_TEST_LOOPS; i++) {
     testRound++
-    test = await agent(testerPrompt(testRound, context, plan), {
+    test = await agent(testerPrompt(testRound, context), {
       agentType: 'tester', label: `tester-r${testRound}`, phase: 'Test', schema: TEST_SCHEMA,
     })
     if (test && test.status === 'green') {
@@ -192,7 +274,7 @@ async function testUntilGreen(context) {
       withWorkdir([
         `Engineer-pipeline DEVELOPER stage — fix the failures the Tester diagnosed. Fix root causes only; no scope changes. ${NO_GIT}`,
         `Original requirement:\n${task}`,
-        `Technical design (still authoritative):\n${j(design)}`,
+        designRef('Technical design (still authoritative)'),
         `Tester diagnosis:\n${j(test)}`,
       ]).join('\n\n'),
       { agentType: 'developer', label: `dev-fix-r${testRound}`, phase: 'Implement', schema: DEV_SCHEMA }
@@ -219,8 +301,8 @@ for (let r = 1; r <= MAX_REVIEW_LOOPS; r++) {
     withWorkdir([
       `Engineer-pipeline REVIEWER stage, round ${r}. Follow your agent instructions (load the process-code-review skill, including its noise rules).`,
       `Original requirement:\n${task}`,
-      `Acceptance criteria (your checklist):\n${j(plan.acceptanceCriteria)}`,
-      `Technical design:\n${j(design)}`,
+      criteria('Acceptance criteria (your checklist)'),
+      designRef('Technical design'),
       `Developer report:\n${j(dev)}`,
       `Tester report (green):\n${j(test)}`,
       r > 1 ? 'This is a re-review: verify the previously listed issues are resolved and check the new changes. Do not raise new minor issues on code you already reviewed.' : '',
@@ -237,7 +319,7 @@ for (let r = 1; r <= MAX_REVIEW_LOOPS; r++) {
     withWorkdir([
       `Engineer-pipeline DEVELOPER stage — resolve the Reviewer's issues. Fix exactly what is listed; no scope changes. ${NO_GIT}`,
       `Original requirement:\n${task}`,
-      `Technical design (still authoritative):\n${j(design)}`,
+      designRef('Technical design (still authoritative)'),
       `Reviewer issues:\n${j(review.issues || [])}`,
       `Unmet acceptance criteria:\n${j(review.unmetCriteria || [])}`,
     ]).join('\n\n'),

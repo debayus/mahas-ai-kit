@@ -70,8 +70,8 @@ Order:
 1. `.claude/.agent/` deep docs (see generation rules for which files).
 2. `CLAUDE.md` from `templates/docs/CLAUDE.md`.
 3. Stack skills (`.claude/skills/stack-*/SKILL.md`) shaped like `templates/skills/stack-skill.md`.
-4. Process skills, agents, commands, and the workflow — only those in the chosen tier, and none of them when the `pipeline` module is `none` — plus the operations pieces the user accepted. A skill template `templates/skills/<name>.md` is written to `.claude/skills/<name>/SKILL.md`. Blocks marked `<!-- option: lite -->` or `<!-- option: standard full -->` are resolved by tier; a block marked with a module option (`<!-- option: pr -->` in `/pipeline`) is resolved by that module's choice.
-5. Module files for the options the user chose, from `modules/<name>/templates/`, resolving option blocks as `modules/README.md` describes. A module set to `none`: delete the lines in generated commands that refer to its skill, unless its `module.md` says what replaces them.
+4. Process skills, agents, commands, and the workflow — only those in the chosen tier, and none of them when the `pipeline` module is `none` — plus the operations pieces the user accepted. A skill template `templates/skills/<name>.md` is written to `.claude/skills/<name>/SKILL.md`. Blocks marked `<!-- option: lite -->` or `<!-- option: standard full -->` are resolved by tier; a block marked with a module option (`<!-- option: pr -->` in `/pipeline`) is resolved by that module's choice. `spec` and `no-spec` blocks follow the `spec` module: `no-spec` is kept in every setup where that module is not `changes`.
+5. Module files for the options the user chose, from `modules/<name>/templates/`, resolving option blocks as `modules/README.md` describes. A module set to `none`: delete the lines in generated commands that refer to its skill, unless its `module.md` says what replaces them. A module file that belongs outside `.claude/` (the `spec` module's `specs/README.md` and `changes/README.md`) goes where its `module.md` says, and never into a folder the project already uses for something else.
 6. Hooks: copy the scripts to `.claude/hooks/`, make them executable, remove formatter branches for languages the repo does not use, replace the examples in `protected-paths.txt` with this repo's own paths, and merge `templates/hooks/settings-hooks.json` into `.claude/settings.json` (merge, do not replace). No formatter in the repo: leave out `format-on-edit.sh` and its `PostToolUse` entry. Nothing to protect: leave out `protect-files.sh`, its list, and its `PreToolUse` entry.
 7. Tooling changes the user approved. For stricter analyzer or linter settings: apply, re-run the analyzer, and compare with the baseline. If new findings appear, report the count and ask whether to keep, fix, or revert — do not silently leave the project failing.
 8. `.claude/README.md` from `templates/docs/claude-README.md`, and `.claude/kit.json`, the kit record described in the generation rules.
@@ -80,13 +80,13 @@ Order:
 
 Run `bash <skill folder>/scripts/verify.sh` from the target repository root and fix everything it flags. Then confirm by hand that each command written in CLAUDE.md either ran successfully in this session or is marked "unverified".
 
-Report to the user: tier chosen, files created, what was skipped and why, tooling changes and their result, anything you could not verify, and how to start (`/plan <request>`; outside tier lite also `/pipeline <request>`; with the pipeline off, name the stack skills instead). Do not commit; offer a commit message.
+Report to the user: tier chosen, files created, what was skipped and why, tooling changes and their result, anything you could not verify, and how to start (`/plan <request>`; outside tier lite also `/pipeline <request>`, and with the `spec` module its `--quick`, `--full`, and `--yes` flags; with the pipeline off, name the stack skills instead). Do not commit; offer a commit message.
 
 ## Step 6 — Update mode
 
 For a repo that already has a setup. Run Steps 1–2, then `bash <skill folder>/scripts/verify.sh --existing` (size overruns are warnings in this mode, not failures). In Step 2, read the existing deep docs first and the code only where a doc is missing or the scan contradicts it. A doc too large to read whole (over about 1,500 lines, or far larger in bytes than its line count suggests): read its headings and only the sections the analysis questions need, and say in the plan which sections were not read. With `--dry-run`, show the mapping, the findings, and the proposals below as a list, then stop before any diff.
 
-**Setup with a kit record (`.claude/kit.json`).** Compare and report: (a) docs that no longer match the code, (b) when the recorded `kit` version is older than this kit: sections the current templates have that the generated files lack, (c) rules in docs that a hook or lint could now enforce, (d) operations pieces and modules the evidence now supports but the record lacks — not modules recorded as `none`, and not operations pieces listed under `opsDeclined`.
+**Setup with a kit record (`.claude/kit.json`).** Compare and report: (a) docs that no longer match the code, (b) when the recorded `kit` version is older than this kit: sections the current templates have that the generated files lack, (c) rules in docs that a hook or lint could now enforce, (d) operations pieces and modules the evidence now supports but the record lacks — not modules recorded as `none`, and not operations pieces listed under `opsDeclined`, (e) with the `spec` module on: what `verify.sh` says about `specs/` and `changes/` (a change whose tasks are all ticked but that is not archived, a delta that no longer fits its spec). Report these; archive or rewrite nothing without the user. A record that has an `adopted` map: anything added follows the naming and partly-covered rules of the adoption case below.
 
 **Setup without a kit record (made by hand or by an older kit) — adopt it, do not replace it.**
 
@@ -103,6 +103,8 @@ For a repo that already has a setup. Run Steps 1–2, then `bash <skill folder>/
 6. After applying changes, run `verify.sh --existing` again.
 
 In both cases propose each change as a diff and apply only what the user approves. Never delete project-specific rules.
+
+A module added in update mode that changes files the setup already has (the `spec` module adds blocks to the pipeline agents, `/pipeline`, `/plan`, and two process skills) is applied as diffs to those files, after its question is asked as in Step 3: add the module's blocks, keep the project's lines as its `module.md` says, and never regenerate a file from its template. With `--dry-run`, list the files that would be created and the files that would get a diff. New files (`process-spec`, `specs/README.md`, `changes/README.md`) are listed in the plan like any other. Specs and change folders the project already has are left as they are.
 
 ## Adding a module later (`--add <module>`)
 

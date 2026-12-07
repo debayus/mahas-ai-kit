@@ -57,6 +57,27 @@ Rules for these pieces:
 - Crash SDK present but no way to read reports → do not generate the piece; name the missing connection in the report.
 - A deploy that CI performs on its own (the scan's "deploy in CI" line: hosting, pages, a store upload action) gets no piece. Name it in `{{VERSION_AND_RELEASE_NOTE}}` and, if a push to the default branch triggers it, as a hot rule.
 
+## Spec-driven changes (the `spec` module)
+
+| Tier | Spec module |
+|---|---|
+| lite | Not offered: there is no architect and no `/pipeline` to gate |
+| standard | Offered, with `none` recommended |
+| full | Offered, with `changes` recommended |
+
+It is not offered when the `pipeline` module is `none`, or when a root `specs/` or `changes/` folder exists that the kit did not make.
+
+With the module on, `/pipeline` sorts each request before any agent runs:
+
+| Path | When | Stages |
+|---|---|---|
+| quick | All three hold: (1) the request is a typo, a text or label change, styling, or a comment or doc fix, so behaviour stays as it is; (2) it touches 1–2 files; (3) it changes no stored data, migration, API contract, permission rule, or calculation, and no requirement in `specs/` describes what is edited | Developer → Reviewer. No change folder and no Tester stage; the main session runs the gate before the commit |
+| full | Everything else, and every case of doubt | Planner → Architect → approval gate → Developer → Tester → Reviewer → archive |
+
+`--quick` and `--full` force the path. `--yes` skips the approval gate. These criteria are written into the generated `process-spec` skill as they stand.
+
+Specs are evidence only, like every other generated file: setup writes no spec unless a test proves the behaviour (see the module's "Initial specs"), and after that a requirement enters `specs/` only when an approved change is archived.
+
 ## Size limits (hard)
 
 | File | Limit |
@@ -68,6 +89,9 @@ Rules for these pieces:
 | Operations agent (deployers, crash-fixer, any other) | 80 lines |
 | Command | 30 lines |
 | `.agent/*.md` | As long as needed, but no section without a file reference |
+| `specs/<capability>/spec.md`, and a delta in a change folder | 200 lines; over that, split the capability. Every requirement has a scenario, and in `specs/` an `Evidence:` link |
+| `changes/<change-id>/proposal.md`, `tasks.md` | 60 lines each. Written during the project's life, so `verify.sh` warns instead of failing |
+| `changes/<change-id>/design.md` | 120 lines, a warning in the same way |
 
 Stack skills: at most 3 (4 in full tier). A skill exists only if at least two agents need it; the single stack skill of tier lite, and every stack skill when the `pipeline` module is `none`, is exempt.
 
@@ -115,7 +139,7 @@ Stack skills: at most 3 (4 in full tier). A skill exists only if at least two ag
 
 ## Modules (the user chooses)
 
-Optional parts live in `modules/`; read `modules/README.md` for the format. Each module asks one question with a recommended answer taken from the scan. Current modules: `pipeline` (the kit's pipeline, or the knowledge layer only), `git-flow` (direct, branch, or pull request), `ticket` (Trello, Jira, GitHub Issues, or none), `testing` (gate only, gaps in existing levels, or extended levels), and `database` (files only, or also read-only inspection of a live database). Tier lite skips `git-flow` unless the user asks for it.
+Optional parts live in `modules/`; read `modules/README.md` for the format. Each module asks one question with a recommended answer taken from the scan. Current modules: `pipeline` (the kit's pipeline, or the knowledge layer only), `git-flow` (direct, branch, or pull request), `ticket` (Trello, Jira, GitHub Issues, or none), `testing` (gate only, gaps in existing levels, or extended levels), `database` (files only, or also read-only inspection of a live database), and `spec` (spec-driven changes with an approval gate and a quick path, or none). Tier lite skips `git-flow` unless the user asks for it, and never gets `spec`.
 
 A module agent counts as an operations agent for the size limit (80 lines).
 
@@ -132,7 +156,7 @@ Write `.claude/kit.json` last. It is the only record of what the kit generated; 
   "commit": "<short sha>",
   "tier": "lite | standard | full",
   "appDir": ".",
-  "modules": { "pipeline": "kit", "git-flow": "branch", "ticket": "trello", "testing": "existing", "database": "files" },
+  "modules": { "pipeline": "kit", "git-flow": "branch", "ticket": "trello", "testing": "existing", "database": "files", "spec": "changes" },
   "ops": ["playstore-deploy", "appstore-deploy"],
   "opsDeclined": ["crash"],
   "adopted": { "crash": ".claude/agents/crash-analyzer.md", "ticket": ".claude/skills/process-ticket-offer" }

@@ -17,8 +17,19 @@ Ticket code: {{TICKET_CODE_FORMAT}}
 
 1. Read the ticket in full (description, checklists, comments) before planning. The ticket text is the requirement; do not widen it.
 2. Use its code in the branch name and commit subject as the format above says.
+<!-- option: spec -->
+   A change made for the ticket carries the ticket number in its change id, as the `process-spec` skill defines.
+<!-- /option -->
 3. Move the ticket forward only as the work really stands: to in-progress when work starts, to review when the change is committed and awaits a human check. Move it to done only when the user says it is merged or released. Never move a ticket backwards and never archive one.
 4. When moving to review, add a short comment: what changed in behaviour (not code), the gate result, and anything still pending.
+<!-- option: spec-checklist -->
+
+## Manual test checklist from a change
+
+When the ticket of a change moves to review, offer a manual test checklist for its card: {{TICKET_CHECKLIST}}
+
+One item per acceptance criterion in the change's `proposal.md` (under `changes/archive/` once the change is delivered), worded for a person using the app: what to do and what to see, taken from the scenario the criterion names. Leave out a criterion a person cannot observe (a passing analyzer, an internal refactor). Show the list and write it to the card only after the user approves it.
+<!-- /option -->
 
 ## Creating tickets — never without the user's approval
 

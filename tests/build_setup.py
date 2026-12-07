@@ -4,8 +4,8 @@
 Usage: build_setup.py <kit root> <destination> [options]
   --tier lite|standard       which core pieces to generate (default standard)
   --options a,b,c            option blocks to keep (branch, pr, direct, read, supabase,
-                             firebase, sql, golden, e2e, load, coverage)
-  --modules a,b              module templates to add (git-flow, ticket, testing, database)
+                             firebase, sql, golden, e2e, load, coverage, spec-checklist)
+  --modules a,b              module templates to add (git-flow, ticket, testing, database, spec)
   --no-format                leave out the format hook (a repo without a formatter)
   --no-pipeline              knowledge layer only: no agents, process skills, commands, workflow
 
@@ -78,6 +78,8 @@ def main():
     keep = set(filter(None, a.options.split(',')))
     keep.add(a.tier)  # core templates key some blocks by tier
     modules = set(filter(None, a.modules.split(',')))
+    # The spec module keys blocks in the core templates: spec when it is on, no-spec otherwise.
+    keep.add('spec' if 'spec' in modules else 'no-spec')
     setup = os.path.join(a.kit, 'skills', 'setup')
     lite = a.tier == 'lite'
     files = {}  # destination path (relative) -> text
@@ -102,6 +104,12 @@ def main():
     for mod in sorted(modules):
         mroot = os.path.join(setup, 'modules', mod, 'templates')
         for kind in listing(mroot):
+            if kind == 'docs':
+                # Module docs go outside .claude/: <folder>-README.md -> <folder>/README.md
+                for fn in listing(os.path.join(mroot, kind)):
+                    text = fill(resolve(open(os.path.join(mroot, kind, fn)).read(), keep))
+                    files[fn[:-len('-README.md')] + '/README.md'] = text
+                continue
             for fn in listing(os.path.join(mroot, kind)):
                 # The pr command exists only with the pr option.
                 if fn == 'pr.md' and 'pr' not in keep:
@@ -133,7 +141,8 @@ def main():
         del hooks['hooks']['PostToolUse']
     files['.claude/settings.json'] = json.dumps(hooks, indent=2) + '\n'
     version = json.load(open(os.path.join(a.kit, '.claude-plugin', 'plugin.json')))['version']
-    files['.claude/kit.json'] = json.dumps({'kit': version, 'tier': a.tier, 'modules': {}}, indent=2) + '\n'
+    record = {'kit': version, 'tier': a.tier, 'modules': {'spec': 'changes'} if 'spec' in modules else {}}
+    files['.claude/kit.json'] = json.dumps(record, indent=2) + '\n'
 
     for path, text in files.items():
         write(os.path.join(a.dest, path), text)

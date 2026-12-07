@@ -28,6 +28,10 @@ if [ -f CLAUDE.md ]; then limit CLAUDE.md 40; else bad "CLAUDE.md missing"; fi
 # Only the folders a setup consists of. Other things under .claude/ (worktrees, run logs,
 # memory) belong to the tools that wrote them.
 SCOPE="CLAUDE.md .claude/README.md .claude/kit.json .claude/settings.json .claude/agents .claude/commands .claude/skills .claude/.agent .claude/hooks .claude/workflows"
+# The spec module also writes outside .claude/: specs/ and changes/ at the repository root.
+# They are checked only when the kit record says the module is on; archived changes are history.
+SPEC_ON=0; grep -qE '"spec": *"changes"' .claude/kit.json 2>/dev/null && SPEC_ON=1
+SPECDIRS=""; [ "$SPEC_ON" -eq 1 ] && SPECDIRS="specs changes"
 
 # 0. hot rules: at most 6, each with a link to the file that proves it
 if [ -f CLAUDE.md ]; then
@@ -40,7 +44,8 @@ if [ -f CLAUDE.md ]; then
 fi
 
 # 1. no leftover placeholders
-left=$(grep -rnE '\{\{[A-Z][A-Z0-9_]*\}\}' $SCOPE --exclude='._*' --include='*.md' --include='*.js' --include='*.json' --include='*.sh' 2>/dev/null)
+left=$(grep -rnE '\{\{[A-Z][A-Z0-9_]*\}\}' $SCOPE --exclude='._*' --include='*.md' --include='*.js' --include='*.json' --include='*.sh' 2>/dev/null
+  [ -n "$SPECDIRS" ] && grep -rnE '\{\{[A-Z][A-Z0-9_]*\}\}' $SPECDIRS --exclude='._*' --exclude-dir=archive --include='*.md' 2>/dev/null)
 [ -z "$left" ] && ok "no leftover placeholders" || { bad "leftover placeholders:"; echo "$left" | head -20; }
 
 # 2. frontmatter + size limits
@@ -65,7 +70,8 @@ if [ "$n" -le 4 ]; then ok "$n stack skills"; else soft "$n stack skills (max 4)
 if [ -f .claude/kit.json ] && grep -qE '"kit": *"[0-9]+\.[0-9]+\.[0-9]+"' .claude/kit.json; then ok "kit record present"
 elif [ "$EXISTING" -eq 1 ]; then warn "no .claude/kit.json — adopt this setup (SKILL.md Step 6)"
 else bad ".claude/kit.json missing or has no \"kit\" version"; fi
-mark=$(grep -rnE '<!-- /?option' $SCOPE --exclude='._*' --include='*.md' 2>/dev/null)
+mark=$(grep -rnE '<!-- /?option' $SCOPE --exclude='._*' --include='*.md' 2>/dev/null
+  [ -n "$SPECDIRS" ] && grep -rnE '<!-- /?option' $SPECDIRS --exclude='._*' --exclude-dir=archive --include='*.md' 2>/dev/null)
 [ -z "$mark" ] && ok "no leftover option markers" || { bad "leftover option markers:"; echo "$mark" | head -10; }
 ns=$(ls -d .claude/skills/*/ 2>/dev/null | wc -l | tr -d ' ')
 if [ "$ns" -le 10 ]; then ok "$ns skills in total"
@@ -106,7 +112,7 @@ while IFS= read -r f; do
     # agents and commands are prompts read from the repo root, so a root-relative link is valid too
     [ -e "$base/$link" ] || [ -e "$link" ] || { bad "$f → broken link: $link"; broken=1; }
   done
-done < <(find $SCOPE -name '*.md' ! -name '._*' 2>/dev/null)
+done < <(find $SCOPE $SPECDIRS -name '*.md' ! -name '._*' ! -path 'changes/archive/*' 2>/dev/null)
 [ "$broken" -eq 0 ] && ok "all relative links resolve"
 
 # 7. agents only reference skills that exist
@@ -136,6 +142,69 @@ done
 # 8. no secret-looking values
 sec=$(grep -rnIE '(sk_live_|sk-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{20,}\.eyJ|-----BEGIN [A-Z ]*PRIVATE KEY)' $SCOPE --exclude='._*' 2>/dev/null)
 [ -z "$sec" ] && ok "no secret-looking values" || { bad "possible secrets in generated files:"; echo "$sec" | cut -c1-120; }
+
+# 9. spec-driven changes (the spec module): specs/ and the active folders under changes/
+if [ "$SPEC_ON" -eq 1 ]; then
+  [ -f specs/README.md ] && ok "specs/README.md present" || soft "specs/README.md is missing (the spec module is on)"
+  [ -d changes ] || soft "changes/ is missing (the spec module is on)"
+  reqs() { # file -> its requirement names, one per line
+    awk '/^### Requirement:/{n=$0; sub(/^### Requirement:[ \t]*/,"",n); sub(/[ \t\r]+$/,"",n); print n}' "$1"
+  }
+  noscen() { # file -> requirements that have no scenario (a REMOVED one needs none)
+    awk '/^## /{rm=($0 ~ /^## REMOVED/)}
+      /^### Requirement:/{ if (name!="" && n==0 && !skip) print name; name=$0; sub(/^### Requirement:[ \t]*/,"",name); n=0; skip=rm; next }
+      /^#### Scenario:/{n++}
+      END{ if (name!="" && n==0 && !skip) print name }' "$1"
+  }
+  for f in specs/*/spec.md; do [ -e "$f" ] || continue
+    limit "$f" 200
+    grep -q '^## Purpose' "$f" || bad "$f: a spec starts with a '## Purpose' section"
+    while IFS= read -r r; do [ -n "$r" ] && bad "$f: requirement '$r' has no scenario"; done < <(noscen "$f")
+    dup=$(reqs "$f" | sort | uniq -d | head -3 | tr '\n' ';')
+    [ -z "$dup" ] || bad "$f: requirement name used twice: $dup"
+    noev=$(awk '/^### Requirement:/{ if (name!="" && !e) c++; name=$0; e=0; next } /^Evidence:.*\]\(/{e=1} END{ if (name!="" && !e) c++; print c+0 }' "$f")
+    [ "$noev" -eq 0 ] || soft "$f: $noev requirement(s) without an 'Evidence:' link to the code or test that proves them"
+  done
+  for d in changes/*/; do [ -d "$d" ] || continue
+    id=$(basename "$d"); [ "$id" = archive ] && continue
+    c="changes/$id"
+    printf '%s' "$id" | grep -qE '^[a-z0-9][a-z0-9-]*$' || bad "$c: a change id is lowercase letters, digits, and hyphens"
+    for n in proposal.md design.md tasks.md; do [ -f "$c/$n" ] || bad "$c: $n is missing"; done
+    if [ -f "$c/tasks.md" ]; then
+      tot=$(grep -cE '^[[:space:]]*[-*] \[[ xX]\]' "$c/tasks.md"); open=$(grep -cE '^[[:space:]]*[-*] \[ \]' "$c/tasks.md")
+      if [ "$tot" -eq 0 ]; then bad "$c/tasks.md has no '- [ ]' task"
+      elif [ "$open" -eq 0 ]; then warn "$c: every task is ticked but the change is not archived — archive it if it was approved (process-spec, section 4)"
+      else ok "$c: $open of $tot tasks open"; fi
+    fi
+    # Written during the project's life, not by setup: a long file is a warning.
+    for n in proposal.md:60 tasks.md:60 design.md:120; do
+      [ -f "$c/${n%:*}" ] && [ "$(wc -l < "$c/${n%:*}" | tr -d ' ')" -gt "${n#*:}" ] && warn "$c/${n%:*} has more than ${n#*:} lines"
+    done
+    for f in "$c"/specs/*/spec.md; do [ -e "$f" ] || continue
+      spec="specs/$(basename "$(dirname "$f")")/spec.md"
+      limit "$f" 200
+      grep -qE '^## (ADDED|MODIFIED|REMOVED) Requirements' "$f" || bad "$f: a delta needs an ADDED, MODIFIED, or REMOVED Requirements section"
+      grep -q '^Evidence:' "$f" && bad "$f: a delta has no 'Evidence:' lines; they are added when the change is archived"
+      if [ -f "$c/proposal.md" ]; then
+        while IFS= read -r sc; do [ -n "$sc" ] || continue
+          grep -qF -- "$sc" "$c/proposal.md" || warn "$f: scenario '$sc' is not named in $c/proposal.md"
+        done < <(sed -nE 's/^#### Scenario:[[:space:]]*//p' "$f" | sed -E 's/[[:space:]]+$//')
+      fi
+      while IFS= read -r r; do [ -n "$r" ] && bad "$f: requirement '$r' has no scenario"; done < <(noscen "$f")
+      have=""; [ -f "$spec" ] && have=$(reqs "$spec")
+      while IFS="$(printf '\t')" read -r k r; do [ -n "$r" ] || continue
+        if printf '%s\n' "$have" | grep -qxF -- "$r"; then
+          [ "$k" = A ] && bad "$f: adds requirement '$r', which $spec already has (use MODIFIED)"
+        else
+          [ "$k" = A ] || bad "$f: changes requirement '$r', which $spec does not have"
+        fi
+      done < <(awk '/^## /{s=""; if ($0 ~ /^## ADDED/) s="A"; else if ($0 ~ /^## (MODIFIED|REMOVED)/) s="M"}
+        /^### Requirement:/{n=$0; sub(/^### Requirement:[ \t]*/,"",n); sub(/[ \t\r]+$/,"",n); if (s!="") print s "\t" n}' "$f")
+    done
+    stray=$(find "$c/specs" -type f ! -name '._*' ! -path "$c/specs/*/spec.md" 2>/dev/null | head -3 | tr '\n' ' ')
+    [ -z "$stray" ] || bad "$c/specs: a delta is specs/<capability>/spec.md; found: $stray"
+  done
+fi
 
 [ "$warns" -gt 0 ] && echo "$warns warning(s)"
 [ "$fail" -eq 0 ] && echo "RESULT: PASS" || echo "RESULT: FAIL"

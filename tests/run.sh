@@ -45,7 +45,10 @@ build lite                --tier lite
 build lite-testing        --tier lite --modules testing
 build knowledge-only      --no-pipeline --modules ticket,database --options supabase
 build everything          --modules git-flow,ticket,testing,database --options pr,golden,e2e,load,coverage,supabase,firebase,read
-for s in standard-direct standard-branch standard-pr-ticket testing-existing testing-extended db-supabase-read db-firebase-files db-sql-files protect-only lite lite-testing knowledge-only everything; do
+build spec-only           --modules spec
+build spec-pr-trello      --modules git-flow,ticket,spec --options pr,spec-checklist
+build spec-everything     --modules git-flow,ticket,testing,database,spec --options pr,golden,e2e,load,coverage,supabase,firebase,read,spec-checklist
+for s in standard-direct standard-branch standard-pr-ticket testing-existing testing-extended db-supabase-read db-firebase-files db-sql-files protect-only lite lite-testing knowledge-only everything spec-only spec-pr-trello spec-everything; do
   expect_pass "$s"
 done
 
@@ -114,6 +117,115 @@ echo "## --existing turns size and record problems into warnings"
 expect_pass no-record --existing
 expect_pass bad-size --existing
 expect_fail bad-placeholder "leftover placeholders" --existing
+
+# --- the spec module: specs/ and changes/ ----------------------------------------------
+
+echo "## the spec module: templates"
+grep -q '^tools: Read, Grep, Glob, Bash, Skill$' "$TMP/standard-branch/.claude/agents/planner.md" && yes "without the spec module the planner stays read-only" || no "without the spec module the planner stays read-only"
+grep -q '^tools: Read, Write, Edit, Grep, Glob, Bash, Skill$' "$TMP/spec-only/.claude/agents/planner.md" && yes "with the spec module the planner may write" || no "with the spec module the planner may write"
+grep -q 'stage: "plan"' "$TMP/spec-only/.claude/commands/pipeline.md" && grep -q -- '--yes' "$TMP/spec-only/.claude/commands/pipeline.md" && yes "/pipeline has the plan stage and --yes" || no "/pipeline has the plan stage and --yes"
+grep -q 'stage' "$TMP/standard-branch/.claude/commands/pipeline.md" && no "/pipeline without the spec module has no stages" || yes "/pipeline without the spec module has no stages"
+grep -q '^## Manual test checklist' "$TMP/spec-pr-trello/.claude/skills/process-ticket/SKILL.md" && yes "Trello with the spec module gets the checklist section" || no "Trello with the spec module gets the checklist section"
+grep -q 'Manual test checklist' "$TMP/standard-pr-ticket/.claude/skills/process-ticket/SKILL.md" && no "the ticket skill alone has no checklist section" || yes "the ticket skill alone has no checklist section"
+[ -f "$TMP/spec-only/specs/README.md" ] && [ -f "$TMP/spec-only/changes/README.md" ] && yes "specs/ and changes/ get their README" || no "specs/ and changes/ get their README"
+
+echo "## verify.sh: specs and changes"
+spec() { build "$1" --modules git-flow,spec --options branch; }
+mkspec() { # setup name: a living spec with one proven requirement
+  mkdir -p "$TMP/$1/specs/cart"
+  printf '# Cart specification\n\n## Purpose\nWhat the cart holds.\n\n## Requirements\n\n### Requirement: Add item\nThe system SHALL add an item.\nEvidence: [README](../../README.md)\n\n#### Scenario: One item\n- GIVEN an empty cart\n- WHEN an item is added\n- THEN the cart shows one line\n' > "$TMP/$1/specs/cart/spec.md"
+}
+mkchange() { # setup name, change id: a change in progress that adds one requirement to "checkout"
+  local c="$TMP/$1/changes/$2"; mkdir -p "$c/specs/checkout"
+  printf '# Proposal\n\n## Acceptance criteria\n\n- Scenario: Percentage discount\n' > "$c/proposal.md"
+  printf '# Design\n' > "$c/design.md"
+  printf -- '- [x] T1 one\n- [ ] T2 two\n' > "$c/tasks.md"
+  printf '# Delta: checkout\n\n## ADDED Requirements\n### Requirement: Item discount\nThe system SHALL discount one line.\n\n#### Scenario: Percentage discount\n- GIVEN a line of 20.000\n- WHEN a 10 percent discount is set\n- THEN the line shows 18.000\n' > "$c/specs/checkout/spec.md"
+}
+delta() { # setup name, change id, section, requirement name, body: a delta for "cart"
+  mkdir -p "$TMP/$1/changes/$2/specs/cart"
+  printf '# Delta: cart\n\n## %s Requirements\n### Requirement: %s\n%b' "$3" "$4" "$5" > "$TMP/$1/changes/$2/specs/cart/spec.md"
+}
+SCEN='The system SHALL do it.\n\n#### Scenario: Works\n- GIVEN a\n- WHEN b\n- THEN c\n'
+
+spec spec-fine; mkspec spec-fine; mkchange spec-fine 1078-diskon-per-item
+expect_pass spec-fine
+out=$(cd "$TMP/spec-fine" && bash "$VERIFY" 2>&1)
+printf '%s\n' "$out" | grep -q '1078-diskon-per-item: 1 of 2 tasks open' && yes "an active change reports its open tasks" || no "an active change reports its open tasks" "$(printf '%s\n' "$out" | grep changes)"
+spec spec-archive; mkdir -p "$TMP/spec-archive/changes/archive/2026-01-01-Old/specs"; echo 'Left {{TEST_CMD}} and [gone](missing.md).' > "$TMP/spec-archive/changes/archive/2026-01-01-Old/specs/notes.md"
+expect_pass spec-archive
+spec spec-done; mkchange spec-done add-discount; printf -- '- [x] T1 one\n- [x] T2 two\n' > "$TMP/spec-done/changes/add-discount/tasks.md"
+expect_pass spec-done
+out=$(cd "$TMP/spec-done" && bash "$VERIFY" 2>&1)
+printf '%s\n' "$out" | grep -q 'WARN: changes/add-discount: every task is ticked but the change is not archived' && yes "a finished change that is not archived is a warning" || no "a finished change that is not archived is a warning" "$(printf '%s\n' "$out" | grep -i warn)"
+spec spec-modified; mkspec spec-modified; mkchange spec-modified edit-cart; delta spec-modified edit-cart MODIFIED "Add item" "$SCEN"
+expect_pass spec-modified
+spec spec-removed; mkspec spec-removed; mkchange spec-removed drop-cart; delta spec-removed drop-cart REMOVED "Add item" 'Reason: replaced by quick add.\n'
+expect_pass spec-removed
+build spec-off --modules git-flow --options branch; mkdir -p "$TMP/spec-off/changes/Not_Ours"; echo '{{NOT_A_KIT_FILE}}' > "$TMP/spec-off/changes/Not_Ours/notes.md"
+expect_pass spec-off
+
+spec spec-no-tasks; mkchange spec-no-tasks add-discount; rm "$TMP/spec-no-tasks/changes/add-discount/tasks.md"
+expect_fail spec-no-tasks "changes/add-discount: tasks.md is missing"
+spec spec-empty-tasks; mkchange spec-empty-tasks add-discount; echo 'Do the work.' > "$TMP/spec-empty-tasks/changes/add-discount/tasks.md"
+expect_fail spec-empty-tasks "tasks.md has no '- [ ]' task"
+spec spec-bad-id; mkchange spec-bad-id Diskon_Item
+expect_fail spec-bad-id "a change id is lowercase letters, digits, and hyphens"
+spec spec-no-scenario; mkspec spec-no-scenario; printf '\n### Requirement: Remove item\nThe system SHALL remove an item.\nEvidence: [README](../../README.md)\n' >> "$TMP/spec-no-scenario/specs/cart/spec.md"
+expect_fail spec-no-scenario "requirement 'Remove item' has no scenario"
+spec spec-no-evidence; mkspec spec-no-evidence; sed -i.bak '/^Evidence:/d' "$TMP/spec-no-evidence/specs/cart/spec.md"; rm -f "$TMP/spec-no-evidence/specs/cart/spec.md.bak"
+expect_fail spec-no-evidence "1 requirement(s) without an 'Evidence:' link"
+spec spec-broken-evidence; mkspec spec-broken-evidence; sed -i.bak 's|README.md)|test/gone_test.dart)|' "$TMP/spec-broken-evidence/specs/cart/spec.md"; rm -f "$TMP/spec-broken-evidence/specs/cart/spec.md.bak"
+expect_fail spec-broken-evidence "broken link: ../../test/gone_test.dart"
+spec spec-twice; mkspec spec-twice; printf '\n### Requirement: Add item\nThe system SHALL add it again.\nEvidence: [README](../../README.md)\n\n#### Scenario: Again\n- GIVEN a\n- WHEN b\n- THEN c\n' >> "$TMP/spec-twice/specs/cart/spec.md"
+expect_fail spec-twice "requirement name used twice: Add item"
+spec spec-long; mkspec spec-long; for i in $(seq 1 200); do echo "- THEN line $i" >> "$TMP/spec-long/specs/cart/spec.md"; done
+expect_fail spec-long "specs/cart/spec.md has"
+spec spec-delta-ghost; mkspec spec-delta-ghost; mkchange spec-delta-ghost edit-cart; delta spec-delta-ghost edit-cart MODIFIED "Ghost" "$SCEN"
+expect_fail spec-delta-ghost "changes requirement 'Ghost', which specs/cart/spec.md does not have"
+spec spec-delta-dup; mkspec spec-delta-dup; mkchange spec-delta-dup edit-cart; delta spec-delta-dup edit-cart ADDED "Add item" "$SCEN"
+expect_fail spec-delta-dup "adds requirement 'Add item', which specs/cart/spec.md already has"
+spec spec-delta-plain; mkchange spec-delta-plain edit-cart; echo '# Delta: checkout' > "$TMP/spec-delta-plain/changes/edit-cart/specs/checkout/spec.md"
+expect_fail spec-delta-plain "a delta needs an ADDED, MODIFIED, or REMOVED Requirements section"
+spec spec-delta-no-scenario; mkchange spec-delta-no-scenario edit-cart; delta spec-delta-no-scenario edit-cart ADDED "Quick add" 'The system SHALL add fast.\n'
+expect_fail spec-delta-no-scenario "requirement 'Quick add' has no scenario"
+spec spec-stray; mkchange spec-stray edit-cart; echo 'notes' > "$TMP/spec-stray/changes/edit-cart/specs/notes.md"
+expect_fail spec-stray "a delta is specs/<capability>/spec.md"
+spec spec-no-purpose; mkspec spec-no-purpose; sed -i.bak '/^## Purpose$/d' "$TMP/spec-no-purpose/specs/cart/spec.md"; rm -f "$TMP/spec-no-purpose/specs/cart/spec.md.bak"
+expect_fail spec-no-purpose "a spec starts with a '## Purpose' section"
+spec spec-delta-evidence; mkchange spec-delta-evidence add-discount; printf 'Evidence: [README](../../../../README.md)\n' >> "$TMP/spec-delta-evidence/changes/add-discount/specs/checkout/spec.md"
+expect_fail spec-delta-evidence "a delta has no 'Evidence:' lines"
+spec spec-unnamed; mkchange spec-unnamed add-discount; printf '# Proposal\n\n## Acceptance criteria\n\n- Discounts work.\n' > "$TMP/spec-unnamed/changes/add-discount/proposal.md"
+expect_pass spec-unnamed
+out=$(cd "$TMP/spec-unnamed" && bash "$VERIFY" 2>&1)
+printf '%s\n' "$out" | grep -q "WARN: .*scenario 'Percentage discount' is not named in changes/add-discount/proposal.md" && yes "a scenario missing from the proposal's criteria is a warning" || no "a scenario missing from the proposal's criteria is a warning" "$(printf '%s\n' "$out" | grep -i warn)"
+spec spec-placeholder; echo 'Belongs to {{PROJECT_NAME}}.' >> "$TMP/spec-placeholder/specs/README.md"
+expect_fail spec-placeholder "leftover placeholders"
+spec spec-no-readme; rm "$TMP/spec-no-readme/specs/README.md"
+expect_fail spec-no-readme "specs/README.md is missing"
+
+if command -v node >/dev/null 2>&1; then
+  echo "## the pipeline workflow: stages, change folder, quick path"
+  WF="$KIT/skills/setup/templates/workflows/engineer-pipeline.js"
+  wf() { node "$KIT/tests/workflow_stub.js" "$WF" "$@" 2>&1; }
+  wfis() { # name, expected text, then workflow_stub.js arguments
+    local name=$1 want=$2; shift 2
+    local out; out=$(wf "$@")
+    if printf '%s' "$out" | grep -qF -- "$want"; then yes "$name"; else no "$name (expected: $want)" "$(printf '%s' "$out" | cut -c1-300)"; fi
+  }
+  wfis "a plain requirement runs all five stages" '"verdict":"APPROVED","labels":["planner","architect","developer","tester-r1","reviewer-r1"]' '"add a discount"'
+  wfis "stage plan stops after the design" '"verdict":"PLANNED","labels":["planner","architect"]' '{"task":"x","stage":"plan","changeDir":"changes/add-discount/"}'
+  wfis "the planner is told where to write" 'Change folder: changes/add-discount/. Write the plan there' '{"task":"x","stage":"plan","changeDir":"changes/add-discount/"}'
+  wfis "stage build starts at the developer" '"verdict":"APPROVED","labels":["developer","tester-r1","reviewer-r1"]' '{"task":"x","stage":"build","changeDir":"changes/add-discount"}'
+  wfis "stage build points at the files, not at JSON" 'read changes/add-discount/design.md, changes/add-discount/tasks.md' '{"task":"x","stage":"build","changeDir":"changes/add-discount"}'
+  wfis "stage build without a change folder is refused" 'needs changeDir' '{"task":"x","stage":"build"}'
+  wfis "the quick path is developer then reviewer" '"verdict":"APPROVED","labels":["developer-quick","reviewer-quick-r1"]' '{"task":"fix a typo","quick":true}'
+  wfis "a quick change that is not small stops" '"verdict":"QUICK_NOT_SMALL","labels":["developer-quick"]' '{"task":"fix a typo","quick":true}' not-small
+  wfis "the quick reviewer leaves earlier uncommitted changes out" 'Other uncommitted changes in the working tree predate this run' '{"task":"fix a typo","quick":true}'
+  wfis "the quick path takes no change folder" 'quick takes no stage and no changeDir' '{"task":"x","quick":true,"changeDir":"changes/a"}'
+  out=$(wf '{"task":"x","stage":"build","changeDir":"changes/add-discount"}')
+  printf '%s' "$out" | grep -qE 'undefined|:\\nnull' && no "stage build leaves no empty plan or design in a prompt" || yes "stage build leaves no empty plan or design in a prompt"
+fi
 
 # --- the protect hook ------------------------------------------------------------------
 
@@ -194,6 +306,13 @@ has "a merged, deleted ticket branch is still seen" "branch names with a ticket 
 has "merged branch prefixes are listed" "merged branch name prefixes (from merge subjects): wt/ (1)" "prefixes"
 has "a repo with nothing to release says so" "- none found" "none"
 has "no .claude folder is a fresh setup" "no .claude/ folder (fresh setup)" "claude"
+hasnt "a repo without specs/ or changes/ has no spec folders line" "spec folders"
+mkdir -p specs/cart changes/add-discount changes/archive/2026-01-01-old && echo '# Cart' > specs/cart/spec.md
+OUT=$(scan)
+has "a project's own specs/ and changes/ are reported" "- spec folders: specs/ (1 spec.md files) changes/ (1 active, 1 archived) (see the spec module)" "spec folders"
+echo 'See the process-spec skill.' > specs/README.md
+OUT=$(scan)
+has "folders the kit made are told apart" "specs/ (1 spec.md files, made by this kit)" "spec folders"
 
 echo "## detect.sh: tests, data libraries, existing setup"
 repo r-flutter

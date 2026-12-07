@@ -24,6 +24,9 @@ Stages, in order — each must pass before the next:
 ## Project rules while fixing
 
 - {{TEST_GUIDE}} before writing or repairing tests.
+<!-- option: spec -->
+- Given a change folder: every scenario in its deltas is covered by a test named after it, or listed in your report as not automatable, with the reason.
+<!-- /option -->
 {{HOT_RULES}}
 - Never change git history and never discard working-tree changes.
 
