@@ -1,7 +1,7 @@
 ---
 name: setup
-description: Analyzes the current repository, then generates a complete but lean Claude configuration tailored to the code — CLAUDE.md, deep docs, stack skills, the Planner→Architect→Developer→Tester→Reviewer pipeline, commands, and hooks. Use when the user says "set up this project", "set up Claude for this repo", "install the kit", "prepare the pipeline", "/setup", or starts work in a repo that has no .claude/ folder. Also handles "update the setup" (update mode).
-argument-hint: "[--lite | --full] [--no-pipeline] [--update] [--add <module>] [--dry-run]"
+description: Analyzes the current repository, then generates a complete but lean Claude configuration tailored to the code — CLAUDE.md, deep docs, stack skills, the Planner→Architect→Developer→Tester→Reviewer pipeline, commands, and hooks. Use when the user says "set up this project", "set up Claude for this repo", "install the kit", "prepare the pipeline", "/setup", or starts work in a repo that has no .claude/ folder. Also handles "update the setup" (update mode) and "upgrade the kit in this project" (upgrade mode).
+argument-hint: "[--lite | --full] [--no-pipeline] [--update] [--upgrade] [--add <module>] [--dry-run]"
 ---
 
 # Project setup
@@ -24,6 +24,8 @@ Paths below are relative to this skill's folder: `${CLAUDE_PLUGIN_ROOT}/skills/s
 Run `bash <skill folder>/scripts/detect.sh` from the target repository root and read its report. Do not explore the repo by hand before this.
 
 If the report's "App root" is a subfolder, the app does not live at the repository root: run analyze, test, and build commands from that folder, and write every generated command so it runs from there. `.claude/` and `CLAUDE.md` still go at the repository root.
+
+`--upgrade` skips this step and everything up to "Upgrade mode" below: it reads no code.
 
 If the report shows an existing `.claude/` with agents, skills, or commands, switch to **update mode** (Step 6) unless the user asked for a fresh setup. A `.claude/` that holds only other files (settings, a launch file) is a fresh setup: keep those files. `--update` on a repo with no setup is a fresh setup too.
 
@@ -80,13 +82,21 @@ Order:
 
 Run `bash <skill folder>/scripts/verify.sh` from the target repository root and fix everything it flags. Then confirm by hand that each command written in CLAUDE.md either ran successfully in this session or is marked "unverified".
 
-Report to the user: tier chosen, files created, what was skipped and why, tooling changes and their result, anything you could not verify, and how to start (`/plan <request>`; outside tier lite also `/pipeline <request>`, and with the `spec` module its `--quick`, `--full`, and `--yes` flags; with the pipeline off, name the stack skills instead). Do not commit; offer a commit message.
+Report to the user: tier chosen, files created, what was skipped and why, tooling changes and their result, anything you could not verify, and how to start (`/plan <request>`; outside tier lite also `/pipeline <request>`, which picks the quick, light, or full path itself, with `--quick`, `--light`, and `--full` to force one, and with the `spec` module `--yes`; with the pipeline off, name the stack skills instead). Do not commit; offer a commit message.
 
 ## Step 6 — Update mode
 
-For a repo that already has a setup. Run Steps 1–2, then `bash <skill folder>/scripts/verify.sh --existing` (size overruns are warnings in this mode, not failures). In Step 2, read the existing deep docs first and the code only where a doc is missing or the scan contradicts it. A doc too large to read whole (over about 1,500 lines, or far larger in bytes than its line count suggests): read its headings and only the sections the analysis questions need, and say in the plan which sections were not read. With `--dry-run`, show the mapping, the findings, and the proposals below as a list, then stop before any diff.
+For a repo that already has a setup. It answers one question: do the generated files still match the code? (A newer kit is the other question: see "Upgrade mode".)
 
-**Setup with a kit record (`.claude/kit.json`).** Compare and report: (a) docs that no longer match the code, (b) when the recorded `kit` version is older than this kit: sections the current templates have that the generated files lack, (c) rules in docs that a hook or lint could now enforce, (d) operations pieces and modules the evidence now supports but the record lacks — not modules recorded as `none`, and not operations pieces listed under `opsDeclined`, (e) with the `spec` module on: what `verify.sh` says about `specs/` and `changes/` (a change whose tasks are all ticked but that is not archived, a delta that no longer fits its spec). Report these; archive or rewrite nothing without the user. A record that has an `adopted` map: anything added follows the naming and partly-covered rules of the adoption case below.
+Run Step 1, then `bash <skill folder>/scripts/drift.sh` (add the folder as an argument when the deep docs live outside `.claude/`). Its result decides how much of Step 2 is done:
+
+- `CURRENT` → Step 2 is skipped. Say that no generated doc points at a changed file.
+- `PARTIAL` → read only the docs under "Docs to recheck", each against the changed files named beside it, and the new top-level folders. Run the analyze and test baseline again only when "Gate inputs changed" lists a file. The docs under "no changed evidence" are not read.
+- `FULL` (no kit record, no git, or the recorded commit is gone) → Step 2 as written: read the existing deep docs first and the code only where a doc is missing or the scan contradicts it.
+
+Then `bash <skill folder>/scripts/verify.sh --existing` (size overruns are warnings in this mode, not failures). A doc too large to read whole (over about 1,500 lines, or far larger in bytes than its line count suggests): read its headings and only the sections the analysis questions need, and say in the plan which sections were not read. With `--dry-run`, show the mapping, the findings, and the proposals below as a list, then stop before any diff.
+
+**Setup with a kit record (`.claude/kit.json`).** Compare and report: (a) docs that no longer match the code, (b) when the recorded `kit` version is older than this kit: the entries of the upgrade notes, found and applied as "Upgrade mode" says, and not a comparison of templates (only a record older than the oldest note is compared with the current templates, once), (c) rules in docs that a hook or lint could now enforce, (d) operations pieces and modules the evidence now supports but the record lacks — not modules recorded as `none`, and not operations pieces listed under `opsDeclined`, (e) with the `spec` module on: what `verify.sh` says about `specs/` and `changes/` (a change whose tasks are all ticked but that is not archived, a delta that no longer fits its spec). Report these; archive or rewrite nothing without the user. A record that has an `adopted` map: anything added follows the naming and partly-covered rules of the adoption case below.
 
 **Setup without a kit record (made by hand or by an older kit) — adopt it, do not replace it.**
 
@@ -102,9 +112,24 @@ For a repo that already has a setup. Run Steps 1–2, then `bash <skill folder>/
 5. Write `.claude/kit.json` when the user has accepted at least one change, or has declined them all and agrees to keep the record. Record chosen options under `modules`, declined ones as `"none"`, and every mapped piece under `adopted` (see the generation rules), so the next update does not repeat the same offers.
 6. After applying changes, run `verify.sh --existing` again.
 
-In both cases propose each change as a diff and apply only what the user approves. Never delete project-specific rules.
+In both cases propose each change as a diff and apply only what the user approves. Never delete project-specific rules. When the run ends with a kit record, set its `commit` to the current short SHA and `updated` to today, so the next update starts from here.
 
 A module added in update mode that changes files the setup already has (the `spec` module adds blocks to the pipeline agents, `/pipeline`, `/plan`, and two process skills) is applied as diffs to those files, after its question is asked as in Step 3: add the module's blocks, keep the project's lines as its `module.md` says, and never regenerate a file from its template. With `--dry-run`, list the files that would be created and the files that would get a diff. New files (`process-spec`, `specs/README.md`, `changes/README.md`) are listed in the plan like any other. Specs and change folders the project already has are left as they are.
+
+## Upgrade mode (`--upgrade`)
+
+Brings a setup to this kit's version from the upgrade notes alone. No scan, no reading of the project's code, no analyze or test run.
+
+1. Read `.claude/kit.json`. No record → there is nothing to upgrade from: offer update mode, which adopts the setup. Compare its `kit` with the version in the kit's `.claude-plugin/plugin.json`:
+   - The same → say the setup is current and stop. Read nothing else.
+   - The record is newer → this copy of the kit is old: tell the user to update the plugin or clone again, and stop.
+   - The record is older than every note's `From:` → the notes do not cover it: say so and offer update mode.
+2. Read `upgrades/<version>.md` for each version above the recorded one, oldest first. From the kit read only these notes and the templates they name.
+3. For each entry whose "Applies when" matches the record, read that one generated file and build the diff (one diff per file, also when several notes name it): the new text comes from the template, the placeholders take the values the old file already holds, and a project line the template does not have is kept. A file listed under `adopted`, or one the project has renamed, gets no diff: describe the change and offer it, as update mode does for a partly covered piece.
+4. Show the list of changes and ask once: apply all, choose one by one, or stop. With `--dry-run`, show the list and stop. List "New pieces" as offers with the flag that adds them; add none here.
+5. An entry under "Needs the code" is the only reason to read the project: read what it names and nothing more.
+6. Apply the approved diffs, set `kit` in `kit.json` to this version and `updated` to today, and run `verify.sh` (`verify.sh --existing` when the record has an `adopted` map). A declined entry is reported as still open; the version is still recorded, and the next `--update` finds the gap.
+7. Report what changed and what was declined. Do not commit; offer a commit message.
 
 ## Adding a module later (`--add <module>`)
 

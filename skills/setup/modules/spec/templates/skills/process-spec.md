@@ -1,15 +1,15 @@
 ---
 name: process-spec
-description: Spec-driven change rules for {{PROJECT_NAME}} — which changes take the quick path and which the full one, the change folder and its id, the approval gate before code is written, and how an approved change is archived into the specs. Load at the start of /pipeline and /plan, and before archiving a change.
+description: Spec-driven change rules for {{PROJECT_NAME}} — which changes take the quick, the light, or the full path, the change folder and its id, the approval gate before code is written, and how an approved change is archived into the specs. Load at the start of /pipeline and /plan, and before archiving a change.
 ---
 
 # Spec-driven changes — {{PROJECT_NAME}}
 
 Used by the main session. The formats (requirement, scenario, delta) are in [specs/README.md](../../../specs/README.md) only.
 
-## 1. Quick or full
+## 1. Quick, light, or full
 
-Decide before any agent runs and say which path and why in one line. `--quick` and `--full` override the decision.
+Decide before any agent runs and say which path and why in one line. `--quick`, `--light`, and `--full` override the decision.
 
 **Quick** — all three hold:
 
@@ -17,9 +17,11 @@ Decide before any agent runs and say which path and why in one line. `--quick` a
 - It touches 1–2 files. Find them first.
 - It changes no stored data, migration, API contract, permission rule, or calculation, and no requirement in `specs/` describes what is edited.
 
+**Light** — a bug fix or small change whose outcome the request already makes clear, in at most 5 files. It changes no stored data, migration, API contract, or permission rule, and no requirement in `specs/` has to change (a fix that restores what a spec says is light).
+
 **Full** — everything else, and whenever you are unsure.
 
-The quick path is Developer → Reviewer: no change folder and no Tester stage. Before committing, run the gate yourself: `{{ANALYZE_CMD}}`, `{{FORMAT_CHECK_CMD}}`, `{{TEST_CMD}}`. If the workflow returns `QUICK_NOT_SMALL`, the Developer or Reviewer found that the change is not small: do not commit, tell the user, and offer the full path.
+The quick path is Developer → Reviewer; the light path is Developer → Tester → Reviewer. Neither has a change folder, an approval gate, or an archive step. Quick has no Tester: before committing, run the gate yourself: `{{ANALYZE_CMD}}`, `{{FORMAT_CHECK_CMD}}`, `{{TEST_CMD}}`. If the workflow returns `QUICK_NOT_SMALL` or `LIGHT_NOT_SMALL`, the Developer or Reviewer found that the change does not fit: do not commit, tell the user, and offer the next larger path.
 
 ## 2. Change folder (full path)
 

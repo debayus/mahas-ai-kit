@@ -1,7 +1,7 @@
 export const meta = {
   name: 'engineer-pipeline',
-  description: 'Planner → Architect → Developer → Tester → Reviewer with fix loops until APPROVED',
-  whenToUse: 'Full engineer pipeline for a {{PROJECT_NAME}} feature/bugfix. Pass the requirement as args (string), or {task, e2e, gate, skipReview, maxTestLoops, maxReviewLoops, cwd, stage, changeDir, quick}. Invoked by /pipeline.',
+  description: 'Planner → Architect → Developer → Tester → Reviewer with fix loops until APPROVED; a light and a quick path skip the stages a small change does not need',
+  whenToUse: 'Full engineer pipeline for a {{PROJECT_NAME}} feature/bugfix. Pass the requirement as args (string), or {task, e2e, gate, skipReview, maxTestLoops, maxReviewLoops, cwd, stage, changeDir, quick, light}. Invoked by /pipeline.',
   phases: [
     { title: 'Plan', detail: 'Planner: requirement → tasks, risks, acceptance criteria', model: '{{MODEL_PLANNER}}' },
     { title: 'Design', detail: 'Architect: plan → technical design', model: '{{MODEL_DESIGN}}' },
@@ -41,6 +41,13 @@ const QUICK = !!input.quick
 if (!['all', 'plan', 'build'].includes(STAGE)) throw new Error(`Unknown stage "${STAGE}". Use "all", "plan", or "build".`)
 if (STAGE === 'build' && !CHANGE) throw new Error('stage "build" needs changeDir: the plan and design are read from the change folder')
 if (QUICK && (CHANGE || STAGE !== 'all')) throw new Error('quick takes no stage and no changeDir: the quick path has no change folder')
+// light: a small, clear change — Developer → Tester → Reviewer, with no plan and no design stage
+const LIGHT = !!input.light
+if (LIGHT && (QUICK || CHANGE || STAGE !== 'all')) throw new Error('light takes no quick, no stage, and no changeDir: the light path has no plan and no change folder')
+const LIGHT_LIMIT = 'Light means: the request already makes the outcome clear, at most 5 files change, and no stored data, migration, API contract, or permission rule changes.'
+// A Developer blocker or a Reviewer issue that starts with NOT_SMALL sends the change to a larger path.
+const notSmall = (list) => (list || []).find((x) => /^NOT_SMALL/.test(typeof x === 'string' ? x : x.description || ''))
+const PREDATES = 'Review the files the Developer report lists. Other uncommitted changes in the working tree predate this run: leave them out of the review.'
 const NO_GIT = 'Never git commit/push/amend — leave all changes uncommitted in the working tree.'
 
 // ---------- schemas ----------
@@ -127,11 +134,15 @@ let design = null
 // With a change folder the files are authoritative (the user may have edited them at the gate),
 // so the later stages are pointed at the files instead of being handed the JSON.
 const criteria = (label) =>
-  CHANGE
+  LIGHT
+    ? `${label}: none were written (light path). The request is the only criterion.`
+    : CHANGE
     ? `${label}: read them from the files — the "Acceptance criteria" section of ${CHANGE}/proposal.md and every scenario in the deltas under ${CHANGE}/specs/.`
     : `${label}:\n${j(plan.acceptanceCriteria)}`
 const designRef = (label) =>
-  CHANGE
+  LIGHT
+    ? 'There is no plan and no design (light path): stay inside the request.'
+    : CHANGE
     ? `${label}: read ${CHANGE}/design.md, ${CHANGE}/tasks.md, and the deltas under ${CHANGE}/specs/. These files are authoritative; the user may have edited them.`
     : `${label}:\n${j(design)}`
 const testerScope =
@@ -155,7 +166,6 @@ function testerPrompt(round, context) {
 // ---------- Quick path: Developer → Reviewer (small changes only) ----------
 if (QUICK) {
   const SMALL = 'Small means: behaviour stays as it is, and at most 2 files change.'
-  const notSmall = (list) => (list || []).find((x) => /^NOT_SMALL/.test(typeof x === 'string' ? x : x.description || ''))
   phase('Implement')
   let dev = await agent(
     withWorkdir([
@@ -177,7 +187,7 @@ if (QUICK) {
         `Engineer-pipeline REVIEWER stage, QUICK PATH, round ${r}. Follow your agent instructions (load the process-code-review skill, including its noise rules).`,
         `Request from the user:\n${task}`,
         `Developer report:\n${j(dev)}`,
-        'Review the files the Developer report lists. Other uncommitted changes in the working tree predate this run: leave them out of the review.',
+        PREDATES,
         `There is no plan, no design, and no tester report: the request is the only criterion, and the main session runs the gate before committing. ${SMALL} If the diff is not small, return CHANGES_REQUIRED with a blocker whose description starts with "NOT_SMALL:".`,
         'Inspect the working tree with git status/diff and read the changed files. Return APPROVED only if the request is met and no blocker/major issue remains.',
       ]).join('\n\n'),
@@ -205,7 +215,7 @@ if (QUICK) {
   return { verdict: ok ? 'APPROVED' : 'NOT_APPROVED', task, quick: true, plan: null, design: null, dev, test: null, review }
 }
 
-if (STAGE !== 'build') {
+if (STAGE !== 'build' && !LIGHT) {
 // ---------- Phase 1: Plan ----------
 phase('Plan')
 plan = await agent(
@@ -243,16 +253,26 @@ if (STAGE === 'plan') {
 // ---------- Phase 3: Implement ----------
 phase('Implement')
 let dev = await agent(
-  withWorkdir([
-    'Engineer-pipeline DEVELOPER stage. Follow your agent instructions (load the stack skills they name).',
-    `Original requirement:\n${task}`,
-    criteria('Acceptance criteria'),
-    designRef('Technical design to implement verbatim'),
-    `Implement exactly this design — no scope changes. Report deviations/blockers honestly. ${NO_GIT}`,
-  ]).join('\n\n'),
-  { agentType: 'developer', label: 'developer', phase: 'Implement', schema: DEV_SCHEMA }
+  withWorkdir(LIGHT
+    ? [
+        'Engineer-pipeline DEVELOPER stage, LIGHT PATH: a small, clear change with no plan and no design. Follow your agent instructions (load the stack skills they name).',
+        `Request from the user:\n${task}`,
+        `${LIGHT_LIMIT} If the request turns out not to fit, do not implement it: return one entry in blockers that starts with "NOT_SMALL:" and says why. ${NO_GIT}`,
+      ]
+    : [
+        'Engineer-pipeline DEVELOPER stage. Follow your agent instructions (load the stack skills they name).',
+        `Original requirement:\n${task}`,
+        criteria('Acceptance criteria'),
+        designRef('Technical design to implement verbatim'),
+        `Implement exactly this design — no scope changes. Report deviations/blockers honestly. ${NO_GIT}`,
+      ]).join('\n\n'),
+  { agentType: 'developer', label: LIGHT ? 'developer-light' : 'developer', phase: 'Implement', schema: DEV_SCHEMA }
 )
 if (!dev) throw new Error('Developer returned no result (skipped or failed)')
+if (LIGHT && notSmall(dev.blockers)) {
+  log('Light path stopped: the Developer reports the change is not small')
+  return { verdict: 'LIGHT_NOT_SMALL', task, light: true, plan: null, design: null, dev, test: null, review: null }
+}
 
 // ---------- Phase 4: Test loop (Developer ↔ Tester until green) ----------
 let test = null
@@ -284,7 +304,7 @@ async function testUntilGreen(context) {
   return false
 }
 
-const initialGreen = await testUntilGreen(`Developer just implemented the design. Report:\n${j(dev)}`)
+const initialGreen = await testUntilGreen(`Developer just implemented ${LIGHT ? 'the request' : 'the design'}. Report:\n${j(dev)}`)
 if (!initialGreen) {
   log(`Stopped: tests still red after ${MAX_TEST_LOOPS} Developer↔Tester rounds`)
   return { verdict: 'BLOCKED_TESTS_RED', task, plan, design, dev, test, review: null }
@@ -305,12 +325,17 @@ for (let r = 1; r <= MAX_REVIEW_LOOPS; r++) {
       designRef('Technical design'),
       `Developer report:\n${j(dev)}`,
       `Tester report (green):\n${j(test)}`,
+      LIGHT ? `${PREDATES} ${LIGHT_LIMIT} If the diff does not fit, return CHANGES_REQUIRED with a blocker whose description starts with "NOT_SMALL:".` : '',
       r > 1 ? 'This is a re-review: verify the previously listed issues are resolved and check the new changes. Do not raise new minor issues on code you already reviewed.' : '',
       'Inspect the working tree with git status/diff and read the changed files. Return APPROVED only if every acceptance criterion is met and no blocker/major issue remains; otherwise CHANGES_REQUIRED with concrete, actionable issues.',
     ].filter(Boolean)).join('\n\n'),
     { agentType: 'reviewer', label: `reviewer-r${r}`, phase: 'Review', schema: REVIEW_SCHEMA }
   )
   if (!review) throw new Error('Reviewer returned no result (skipped or failed)')
+  if (LIGHT && notSmall(review.issues)) {
+    log('Light path stopped: the Reviewer reports the change is not small')
+    return { verdict: 'LIGHT_NOT_SMALL', task, light: true, plan: null, design: null, dev, test, review }
+  }
   if (review.verdict === 'APPROVED') break
   log(`Review round ${r}: CHANGES_REQUIRED — ${(review.issues || []).length} issues`)
   if (r === MAX_REVIEW_LOOPS) break

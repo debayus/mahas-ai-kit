@@ -57,6 +57,18 @@ Rules for these pieces:
 - Crash SDK present but no way to read reports → do not generate the piece; name the missing connection in the report.
 - A deploy that CI performs on its own (the scan's "deploy in CI" line: hosting, pages, a store upload action) gets no piece. Name it in `{{VERSION_AND_RELEASE_NOTE}}` and, if a push to the default branch triggers it, as a hot rule.
 
+## Pipeline paths (every setup with `/pipeline`)
+
+`/pipeline` sorts each request before any agent runs, so a small change does not pay for stages it does not need. The main session decides; no agent is spent on it.
+
+| Path | When | Stages |
+|---|---|---|
+| quick | All three hold: (1) the request is a typo, a text or label change, styling, or a comment or doc fix, so behaviour stays as it is; (2) it touches 1–2 files; (3) it changes no stored data, migration, API contract, permission rule, or calculation, and with the `spec` module no requirement in `specs/` describes what is edited | Developer → Reviewer. No Tester stage; the main session runs the gate before the commit |
+| light | All three hold: (1) a bug fix or small change whose outcome the request already makes clear; (2) at most 5 files; (3) it changes no stored data, migration, API contract, or permission rule, and with the `spec` module no requirement in `specs/` has to change | Developer → Tester → Reviewer. No plan and no design |
+| full | Everything else, and every case of doubt | Planner → Architect → Developer → Tester → Reviewer |
+
+`--quick`, `--light`, and `--full` force the path. A Developer or Reviewer who finds that the change does not fit its path stops the run (`QUICK_NOT_SMALL`, `LIGHT_NOT_SMALL`); nothing is committed and the next larger path is offered. The criteria are written into the generated `/pipeline` command, and with the `spec` module into the `process-spec` skill, as they stand: do not loosen them for a project.
+
 ## Spec-driven changes (the `spec` module)
 
 | Tier | Spec module |
@@ -67,14 +79,7 @@ Rules for these pieces:
 
 It is not offered when the `pipeline` module is `none`, or when a root `specs/` or `changes/` folder exists that the kit did not make.
 
-With the module on, `/pipeline` sorts each request before any agent runs:
-
-| Path | When | Stages |
-|---|---|---|
-| quick | All three hold: (1) the request is a typo, a text or label change, styling, or a comment or doc fix, so behaviour stays as it is; (2) it touches 1–2 files; (3) it changes no stored data, migration, API contract, permission rule, or calculation, and no requirement in `specs/` describes what is edited | Developer → Reviewer. No change folder and no Tester stage; the main session runs the gate before the commit |
-| full | Everything else, and every case of doubt | Planner → Architect → approval gate → Developer → Tester → Reviewer → archive |
-
-`--quick` and `--full` force the path. `--yes` skips the approval gate. These criteria are written into the generated `process-spec` skill as they stand.
+With the module on, the full path of `/pipeline` (see "Pipeline paths" above) gets a change folder, an approval gate after the design, and an archive step; `--yes` skips the gate. The quick and light paths have none of the three.
 
 Specs are evidence only, like every other generated file: setup writes no spec unless a test proves the behaviour (see the module's "Initial specs"), and after that a requirement enters `specs/` only when an approved change is archived.
 
@@ -139,7 +144,7 @@ Stack skills: at most 3 (4 in full tier). A skill exists only if at least two ag
 
 ## Modules (the user chooses)
 
-Optional parts live in `modules/`; read `modules/README.md` for the format. Each module asks one question with a recommended answer taken from the scan. Current modules: `pipeline` (the kit's pipeline, or the knowledge layer only), `git-flow` (direct, branch, or pull request), `ticket` (Trello, Jira, GitHub Issues, or none), `testing` (gate only, gaps in existing levels, or extended levels), `database` (files only, or also read-only inspection of a live database), and `spec` (spec-driven changes with an approval gate and a quick path, or none). Tier lite skips `git-flow` unless the user asks for it, and never gets `spec`.
+Optional parts live in `modules/`; read `modules/README.md` for the format. Each module asks one question with a recommended answer taken from the scan. Current modules: `pipeline` (the kit's pipeline, or the knowledge layer only), `git-flow` (direct, branch, or pull request), `ticket` (Trello, Jira, GitHub Issues, or none), `testing` (gate only, gaps in existing levels, or extended levels), `database` (files only, or also read-only inspection of a live database), and `spec` (spec-driven changes with a change folder and an approval gate, or none). Tier lite skips `git-flow` unless the user asks for it, and never gets `spec`.
 
 A module agent counts as an operations agent for the size limit (80 lines).
 
@@ -147,13 +152,14 @@ At most 10 skills in total (stack + process + module skills). Over the cap → d
 
 ## Kit record
 
-Write `.claude/kit.json` last. It is the only record of what the kit generated; update mode and `--add` read it.
+Write `.claude/kit.json` last. It is the only record of what the kit generated; update mode, upgrade mode, and `--add` read it. `kit` tells upgrade mode which upgrade notes to apply; `commit` tells update mode (`scripts/drift.sh`) which code changes to look at.
 
 ```json
 {
   "kit": "<version from the kit's .claude-plugin/plugin.json>",
   "generated": "<date>",
-  "commit": "<short sha>",
+  "updated": "<date of the last update or upgrade; left out until there is one>",
+  "commit": "<short sha the generated files were last checked against>",
   "tier": "lite | standard | full",
   "appDir": ".",
   "modules": { "pipeline": "kit", "git-flow": "branch", "ticket": "trello", "testing": "existing", "database": "files", "spec": "changes" },

@@ -31,14 +31,15 @@ Then in each project:
 /mahas-ai-kit:setup --lite     # force the light version (--full forces the largest)
 /mahas-ai-kit:setup --no-pipeline  # knowledge about the repo only; keep your own way of working
 /mahas-ai-kit:setup --add ticket  # add one module to an existing setup
-/mahas-ai-kit:setup --update   # check an existing setup against the current code; adopts a hand-made setup without renaming it
+/mahas-ai-kit:setup --update   # check an existing setup against the code that changed since; adopts a hand-made setup without renaming it
+/mahas-ai-kit:setup --upgrade  # after the kit has a new version: apply only what changed between the two versions, without analyzing again
 ```
 
 ## What you get
 
 - `CLAUDE.md` of at most 40 lines, with hard rules that each point to the file that proves them.
 - Deep docs and stack skills written from your code, not from a general template.
-- A plan, code, test, and review pipeline with agents and commands (`/plan`, `/pipeline`, `/test`, `/review-changes`), or knowledge only with `--no-pipeline`.
+- A plan, code, test, and review pipeline with agents and commands (`/plan`, `/pipeline`, `/test`, `/review-changes`), or knowledge only with `--no-pipeline`. `/pipeline` runs only the stages a request needs: a typo does not pay for a plan and a design.
 - Hooks that format after edits and block edits to protected files.
 
 Setup recommends an answer for each choice (git flow, tickets, database, testing) from what it finds in the repo. Only the parts that match the code are generated; small projects get the light version.

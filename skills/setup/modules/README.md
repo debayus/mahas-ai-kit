@@ -44,4 +44,4 @@ Keep the block of the chosen option, delete the other blocks, and delete every m
 | [ticket](ticket/module.md) | Which tracker holds the work items, and how ticket codes appear in branches and commits |
 | [database](database/module.md) | How Claude may work with the server-side database: from files only, or also reading a live one; protects applied migrations |
 | [testing](testing/module.md) | How far testing goes beyond the gate: which levels get a gap-finding agent, and whether coverage has a floor |
-| [spec](spec/module.md) | Whether changes are driven by written specs: a change folder, an approval gate before code is written, a quick path for small changes, and living specs |
+| [spec](spec/module.md) | Whether changes are driven by written specs: a change folder, an approval gate before code is written, and living specs |

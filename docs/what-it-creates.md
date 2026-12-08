@@ -8,7 +8,7 @@
 | `.claude/agents/` | planner, architect, developer, tester, reviewer; plus `test-gap`, deployers, and crash-fixer when chosen and the evidence is there |
 | `.claude/commands/` | `/plan`, `/pipeline`, `/test`, `/review-changes`; plus deploy and crash commands when the evidence is there |
 | `.claude/skills/process-*` | Planning, design, and review rules; git delivery, ticket, and database rules for the options you chose |
-| `.claude/kit.json` | What was generated and which options were chosen; read by `--update` and `--add` |
+| `.claude/kit.json` | The kit version, the commit the setup was made at, and the options chosen; read by `--update`, `--upgrade`, and `--add` |
 | `.claude/workflows/` | The pipeline with loop caps (4 test rounds, 3 review rounds) |
 | `.claude/hooks/` | Auto-format after edits; block edits to protected files |
 | `.claude/settings.json` | The hook entries, merged into the file if it exists |
@@ -19,9 +19,12 @@
 
 ```
 /plan <request>      # plan and design, no code changes
-/pipeline <request>  # plan → design → code → test → review, until approved
-                     # with spec-driven changes: stops for your approval before code is written (--yes skips it);
-                     # a small change takes a quick path (--quick / --full force the path)
+/pipeline <request>  # sorts the request first, then runs only that path, until approved:
+                     #   quick  code → review                          (typo, text, styling; 1–2 files)
+                     #   light  code → test → review                   (a clear bug fix or small change; up to 5 files)
+                     #   full   plan → design → code → test → review   (everything else, and whenever in doubt)
+                     # --quick, --light, --full force a path; a change that turns out too large for its path stops
+                     # with spec-driven changes: the full path stops for your approval before code is written (--yes skips it)
 /test [--check]      # run the gate and fix failures; --check only reports
 /review-changes      # read-only review of the pending changes
 /pr                  # push the branch and open a pull request (pull-request flow only)
@@ -40,6 +43,9 @@ Generated only when the code shows the evidence, and only after you accept each 
 
 - The plugin adds a single skill description to the context. Everything else is read only when setup runs.
 - The first scan is a script, not the model.
+- `/pipeline` picks the path in the main session, without an agent, and a small change skips the planner and the architect, which run on the largest models.
+- `--upgrade` reads the kit's upgrade notes and the files they name, not the project's code.
+- `--update` asks a script which docs point at files that changed since the recorded commit, and reads only those.
 - Only the parts that match the code are generated; small projects get the light version.
 - Rules a formatter, linter, or hook can enforce are not written as prose.
 - The reviewer has noise rules, so there are fewer fix rounds.

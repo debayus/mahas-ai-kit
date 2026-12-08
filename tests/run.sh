@@ -124,7 +124,7 @@ echo "## the spec module: templates"
 grep -q '^tools: Read, Grep, Glob, Bash, Skill$' "$TMP/standard-branch/.claude/agents/planner.md" && yes "without the spec module the planner stays read-only" || no "without the spec module the planner stays read-only"
 grep -q '^tools: Read, Write, Edit, Grep, Glob, Bash, Skill$' "$TMP/spec-only/.claude/agents/planner.md" && yes "with the spec module the planner may write" || no "with the spec module the planner may write"
 grep -q 'stage: "plan"' "$TMP/spec-only/.claude/commands/pipeline.md" && grep -q -- '--yes' "$TMP/spec-only/.claude/commands/pipeline.md" && yes "/pipeline has the plan stage and --yes" || no "/pipeline has the plan stage and --yes"
-grep -q 'stage' "$TMP/standard-branch/.claude/commands/pipeline.md" && no "/pipeline without the spec module has no stages" || yes "/pipeline without the spec module has no stages"
+grep -q 'changeDir' "$TMP/standard-branch/.claude/commands/pipeline.md" && no "/pipeline without the spec module has no change folder" || yes "/pipeline without the spec module has no change folder"
 grep -q '^## Manual test checklist' "$TMP/spec-pr-trello/.claude/skills/process-ticket/SKILL.md" && yes "Trello with the spec module gets the checklist section" || no "Trello with the spec module gets the checklist section"
 grep -q 'Manual test checklist' "$TMP/standard-pr-ticket/.claude/skills/process-ticket/SKILL.md" && no "the ticket skill alone has no checklist section" || yes "the ticket skill alone has no checklist section"
 [ -f "$TMP/spec-only/specs/README.md" ] && [ -f "$TMP/spec-only/changes/README.md" ] && yes "specs/ and changes/ get their README" || no "specs/ and changes/ get their README"
@@ -223,9 +223,69 @@ if command -v node >/dev/null 2>&1; then
   wfis "a quick change that is not small stops" '"verdict":"QUICK_NOT_SMALL","labels":["developer-quick"]' '{"task":"fix a typo","quick":true}' not-small
   wfis "the quick reviewer leaves earlier uncommitted changes out" 'Other uncommitted changes in the working tree predate this run' '{"task":"fix a typo","quick":true}'
   wfis "the quick path takes no change folder" 'quick takes no stage and no changeDir' '{"task":"x","quick":true,"changeDir":"changes/a"}'
+  wfis "the light path skips the plan and the design" '"verdict":"APPROVED","labels":["developer-light","tester-r1","reviewer-r1"]' '{"task":"fix the total","light":true}'
+  wfis "a light change that is not small stops" '"verdict":"LIGHT_NOT_SMALL","labels":["developer-light"]' '{"task":"fix the total","light":true}' not-small
+  wfis "the light tester and reviewer are told there is no plan" 'none were written (light path). The request is the only criterion.' '{"task":"fix the total","light":true}'
+  wfis "the light path takes no change folder" 'light takes no quick, no stage, and no changeDir' '{"task":"x","light":true,"changeDir":"changes/a"}'
+  wfis "light and quick together are refused" 'light takes no quick' '{"task":"x","light":true,"quick":true}'
   out=$(wf '{"task":"x","stage":"build","changeDir":"changes/add-discount"}')
   printf '%s' "$out" | grep -qE 'undefined|:\\nnull' && no "stage build leaves no empty plan or design in a prompt" || yes "stage build leaves no empty plan or design in a prompt"
 fi
+
+echo "## /pipeline chooses a path in every setup"
+for s in standard-branch spec-only; do
+  f="$TMP/$s/.claude/commands/pipeline.md"
+  grep -q -- '--quick | --light | --full' "$f" && grep -q '"light": true\|light: true' "$f" && grep -q 'LIGHT_NOT_SMALL' "$f" && yes "/pipeline names the three paths: $s" || no "/pipeline names the three paths: $s"
+done
+grep -q '^\*\*Light\*\*' "$TMP/spec-only/.claude/skills/process-spec/SKILL.md" && yes "process-spec has the light criteria" || no "process-spec has the light criteria"
+
+# --- upgrade notes ---------------------------------------------------------------------
+
+echo "## upgrade notes"
+UP="$KIT/skills/setup/upgrades"
+VER=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['version'])" "$KIT/.claude-plugin/plugin.json")
+[ -f "$UP/$VER.md" ] && yes "version $VER has an upgrade note" || no "version $VER has an upgrade note (write skills/setup/upgrades/$VER.md)"
+for note in "$UP"/[0-9]*.md; do
+  v=$(basename "$note" .md)
+  head -1 "$note" | grep -qx "# $v" && grep -q '^From: [0-9]' "$note" && grep -q '^## Changes to generated files$' "$note" && grep -q '^## Needs the code$' "$note" \
+    && yes "note $v has its headings" || no "note $v has its headings"
+  missing=$(grep -E '^Template: ' "$note" | grep -oE '`[^`]+`' | tr -d '`' | while read -r t; do [ -e "$KIT/skills/setup/$t" ] || echo "$t"; done)
+  [ -z "$missing" ] && yes "note $v names templates that exist" || no "note $v names templates that exist" "$missing"
+done
+
+# --- drift.sh --------------------------------------------------------------------------
+
+echo "## drift.sh: what changed since the recorded commit"
+DRIFT="$KIT/skills/setup/scripts/drift.sh"
+D="$TMP/drift"; mkdir -p "$D/lib/core" "$D/lib/ui" "$D/.claude/.agent"; cd "$D"
+drift_is() { # name, expected text
+  local out; out=$(bash "$DRIFT" 2>&1)
+  if printf '%s\n' "$out" | grep -qF -- "$2"; then yes "$1"; else no "$1 (expected: $2)" "$out"; fi
+}
+drift_is "without a kit record the answer is a full read" "RESULT: FULL — no .claude/kit.json"
+echo '{"kit": "0.5.0", "commit": "abc1234"}' > .claude/kit.json
+drift_is "outside git the answer is a full read" "RESULT: FULL — not a git repository"
+git init -q . && git config user.email t@example.com && git config user.name t
+echo a > lib/core/db.dart; echo b > lib/ui/home.dart; echo 'name: x' > pubspec.yaml; echo '# x' > README.md
+git add -A && git commit -qm init
+drift_is "a commit git does not have is a full read" "RESULT: FULL — commit abc1234 is not in this repository"
+printf '{\n  "kit": "0.5.0",\n  "commit": "%s"\n}\n' "$(git rev-parse --short HEAD)" > .claude/kit.json
+printf '# Architecture\nSee [db](../../lib/core/db.dart#L3) and [ui](../../lib/ui/).\n' > .claude/.agent/architecture.md
+printf '# Overview\n[readme](../../README.md) and [site](https://example.com/lib/core/db.dart)\n' > .claude/.agent/overview.md
+printf '# x\n[manifest](pubspec.yaml)\n' > CLAUDE.md
+drift_is "nothing changed: the setup's own files do not count" "RESULT: CURRENT"
+echo c >> lib/core/db.dart; git rm -q lib/ui/home.dart; mkdir server; echo x > server/main.go
+drift_is "a doc is listed with the changed files it links to" "- .claude/.agent/architecture.md: lib/core/db.dart, lib/ui/home.dart"
+drift_is "a doc whose evidence did not change is not reread" "- .claude/.agent/overview.md"
+out=$(bash "$DRIFT" 2>&1 | sed -n '/^## Docs to recheck/,/^## Docs with no/p')
+printf '%s\n' "$out" | grep -q 'overview.md' && no "a web link is not a file" "$out" || yes "a web link is not a file"
+drift_is "a new top-level folder is reported" "- server/"
+out=$(bash "$DRIFT" 2>&1 | sed -n '/^## Gate inputs changed/,/^## Changed areas/p')
+printf '%s\n' "$out" | grep -qx -- '- none' && yes "an unchanged manifest leaves the baseline alone" || no "an unchanged manifest leaves the baseline alone" "$out"
+echo 'version: 2' >> pubspec.yaml
+drift_is "a changed manifest asks for a new baseline" "- pubspec.yaml"
+drift_is "changes give a partial read" "RESULT: PARTIAL"
+cd "$KIT"
 
 # --- the protect hook ------------------------------------------------------------------
 
